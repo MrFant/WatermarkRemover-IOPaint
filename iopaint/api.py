@@ -395,6 +395,12 @@ class Api:
             self.config.enable_restoreformer,
             self.config.restoreformer_device,
             self.config.no_half,
+            self.config.enable_yolo_watermark,
+            self.config.yolo_watermark_model,
+            self.config.yolo_watermark_conf,
+            self.config.yolo_watermark_iou,
+            self.config.yolo_watermark_max_detections,
+            self.config.yolo_watermark_expand,
         )
 
     def _build_model_manager(self):

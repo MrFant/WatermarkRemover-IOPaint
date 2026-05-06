@@ -143,6 +143,12 @@ def start(
     gfpgan_device: Device = Option(Device.cpu),
     enable_restoreformer: bool = Option(False),
     restoreformer_device: Device = Option(Device.cpu),
+    enable_yolo_watermark: bool = Option(False, help="Enable YOLO watermark detection plugin"),
+    yolo_watermark_model: str = Option("models/yolo.pt", help="Path to YOLO watermark model"),
+    yolo_watermark_conf: float = Option(0.6, help="YOLO confidence threshold"),
+    yolo_watermark_iou: float = Option(0.45, help="YOLO IOU threshold"),
+    yolo_watermark_max_detections: int = Option(1, help="Max watermark detections"),
+    yolo_watermark_expand: int = Option(5, help="Expand bounding box pixels"),
 ):
     dump_environment_info()
     device = check_device(device)
@@ -224,6 +230,12 @@ def start(
         gfpgan_device=gfpgan_device,
         enable_restoreformer=enable_restoreformer,
         restoreformer_device=restoreformer_device,
+        enable_yolo_watermark=enable_yolo_watermark,
+        yolo_watermark_model=yolo_watermark_model,
+        yolo_watermark_conf=yolo_watermark_conf,
+        yolo_watermark_iou=yolo_watermark_iou,
+        yolo_watermark_max_detections=yolo_watermark_max_detections,
+        yolo_watermark_expand=yolo_watermark_expand,
     )
     print(api_config.model_dump_json(indent=4))
     api = Api(app, api_config)

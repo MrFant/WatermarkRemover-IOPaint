@@ -280,6 +280,12 @@ class ApiConfig(BaseModel):
     gfpgan_device: Device
     enable_restoreformer: bool
     restoreformer_device: Device
+    enable_yolo_watermark: bool = False
+    yolo_watermark_model: str = "models/yolo.pt"
+    yolo_watermark_conf: float = 0.6
+    yolo_watermark_iou: float = 0.45
+    yolo_watermark_max_detections: int = 1
+    yolo_watermark_expand: int = 5
 
 
 class InpaintRequest(BaseModel):

@@ -24,11 +24,7 @@ const SidePanel = () => {
     toggleOpen()
   })
 
-  if (
-    settings.model.name !== LDM &&
-    settings.model.name !== CV2 &&
-    settings.model.model_type === MODEL_TYPE_INPAINT
-  ) {
+  if (settings.model.model_type !== MODEL_TYPE_INPAINT) {
     return null
   }
 

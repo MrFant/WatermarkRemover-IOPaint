@@ -8,6 +8,7 @@ from .interactive_seg import InteractiveSeg
 from .realesrgan import RealESRGANUpscaler
 from .remove_bg import RemoveBG
 from .restoreformer import RestoreFormerPlugin
+from .yolo_watermark import YOLOWatermark
 from ..schema import InteractiveSegModel, Device, RealESRGANModel
 
 
@@ -27,6 +28,12 @@ def build_plugins(
     enable_restoreformer: bool,
     restoreformer_device: Device,
     no_half: bool,
+    enable_yolo_watermark: bool = False,
+    yolo_watermark_model: str = "models/yolo.pt",
+    yolo_watermark_conf: float = 0.6,
+    yolo_watermark_iou: float = 0.45,
+    yolo_watermark_max_detections: int = 1,
+    yolo_watermark_expand: int = 5,
 ) -> Dict:
     plugins = {}
     if enable_interactive_seg:
@@ -72,4 +79,15 @@ def build_plugins(
             restoreformer_device,
             upscaler=plugins.get(RealESRGANUpscaler.name, None),
         )
+
+    if enable_yolo_watermark:
+        logger.info(f"Initialize {YOLOWatermark.name} plugin")
+        plugins[YOLOWatermark.name] = YOLOWatermark(
+            model_path=yolo_watermark_model,
+            conf_threshold=yolo_watermark_conf,
+            iou_threshold=yolo_watermark_iou,
+            max_detections=yolo_watermark_max_detections,
+            expand_pixels=yolo_watermark_expand,
+        )
+
     return plugins

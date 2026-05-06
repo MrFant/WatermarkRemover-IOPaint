@@ -12,6 +12,7 @@ import {
   Blocks,
   Fullscreen,
   MousePointerClick,
+  Scan,
   Slice,
   Smile,
 } from "lucide-react"
@@ -25,6 +26,7 @@ export enum PluginName {
   GFPGAN = "GFPGAN",
   RestoreFormer = "RestoreFormer",
   InteractiveSeg = "InteractiveSeg",
+  YOLOWatermark = "YOLOWatermark",
 }
 
 // TODO: get plugin config from server and using form-render??
@@ -52,6 +54,10 @@ const pluginMap = {
   [PluginName.InteractiveSeg]: {
     IconClass: MousePointerClick,
     showName: "Interactive Segmentation",
+  },
+  [PluginName.YOLOWatermark]: {
+    IconClass: Scan,
+    showName: "YOLO Watermark Detection",
   },
 }
 
@@ -145,6 +151,20 @@ const Plugins = () => {
         plugin.name === PluginName.AnimeSeg
       ) {
         return renderGenImageAndMaskPlugin(plugin)
+      }
+      if (plugin.name === PluginName.YOLOWatermark) {
+        return (
+          <DropdownMenuItem
+            key={plugin.name}
+            onClick={() => onPluginClick(true, plugin.name)}
+            disabled={disabled}
+          >
+            <div className="flex gap-2 items-center">
+              <IconClass className="p-1" />
+              {showName}
+            </div>
+          </DropdownMenuItem>
+        )
       }
       return (
         <DropdownMenuItem
