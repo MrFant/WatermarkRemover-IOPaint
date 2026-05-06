@@ -1,0 +1,21 @@
+# Video Watermark Remover
+
+基于AI的视频水印去除工具
+
+## 功能
+- 自动水印检测（YOLO）
+- 多种检测策略
+- 手动标注支持
+- 视频修复（ProPainter）
+
+## 快速开始
+
+```bash
+# 安装
+pip install -r requirements.txt
+
+# 使用
+python cli.py process --input video.mp4 --output output.mp4
+```
+
+详见 [README.md](README.md)
