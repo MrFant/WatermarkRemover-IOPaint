@@ -17,14 +17,14 @@ const detectionStrategy = ref('periodic')
 const detectionInterval = ref(30)
 
 // Processing settings
-const inpaintModel = ref('propainter')
+const inpaintModel = ref('lama')
 const useFp16 = ref(false)
 const resizeRatio = ref(1.0)
 const keepAudio = ref(true)
 
 // Computed
 const hasMasks = computed(() => store.masks.length > 0)
-const hasDetections = computed(() => store.detections.length > 0)
+const canProcess = computed(() => store.sessionId && hasMasks.value && !store.isProcessing)
 
 // Tools
 const tools = [
@@ -36,10 +36,22 @@ const tools = [
 
 // Actions
 async function runDetection() {
+  if (!store.sessionId) {
+    store.error = 'Please upload a video first'
+    return
+  }
   await store.detectWatermarks(detectionStrategy.value, detectionInterval.value)
 }
 
 async function runProcessing() {
+  if (!store.sessionId) {
+    store.error = 'Please upload a video first'
+    return
+  }
+  if (store.masks.length === 0) {
+    store.error = 'No masks. Please detect watermarks or add manual masks first.'
+    return
+  }
   await store.processVideo(
     inpaintModel.value,
     useFp16.value,
@@ -58,101 +70,78 @@ function resetAll() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4 h-full overflow-y-auto">
+  <div class="p-3 space-y-4">
     <!-- Tools Section -->
     <div>
-      <h3 class="text-sm font-medium text-gray-400 mb-2">Tools</h3>
-      <div class="grid grid-cols-2 gap-2">
+      <h3 class="text-xs font-medium text-gray-400 uppercase mb-2">Tools</h3>
+      <div class="grid grid-cols-2 gap-1.5">
         <button
           v-for="t in tools"
           :key="t.id"
-          class="btn text-sm flex items-center justify-center gap-1"
-          :class="tool === t.id ? 'btn-primary' : 'btn-secondary'"
+          class="px-2 py-1.5 text-xs rounded transition-colors"
+          :class="tool === t.id ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-300 hover:bg-gray-600'"
           @click="emit('update:tool', t.id)"
         >
-          <span>{{ t.icon }}</span>
-          <span>{{ t.label }}</span>
+          {{ t.icon }} {{ t.label }}
         </button>
       </div>
     </div>
     
-    <!-- Save Mask Button -->
-    <div v-if="tool !== 'select'">
-      <button
-        class="btn btn-success w-full text-sm"
-        @click="$emit('saveMask')"
-      >
-        💾 Save Mask
-      </button>
-    </div>
-    
     <!-- Detection Section -->
-    <div class="border-t border-gray-700 pt-4">
-      <h3 class="text-sm font-medium text-gray-400 mb-2">Auto Detection</h3>
+    <div class="border-t border-gray-700 pt-3">
+      <h3 class="text-xs font-medium text-gray-400 uppercase mb-2">Auto Detection</h3>
       
-      <div class="space-y-3">
-        <div>
-          <label class="text-xs text-gray-500">Strategy</label>
-          <select v-model="detectionStrategy" class="select text-sm">
-            <option value="first_frame">First Frame</option>
-            <option value="periodic">Periodic</option>
-            <option value="scene_change">Scene Change</option>
-            <option value="difference">Difference</option>
-          </select>
-        </div>
+      <div class="space-y-2">
+        <select v-model="detectionStrategy" class="w-full bg-gray-800 text-white text-xs px-2 py-1.5 rounded border border-gray-600">
+          <option value="first_frame">First Frame</option>
+          <option value="periodic">Periodic</option>
+          <option value="scene_change">Scene Change</option>
+          <option value="difference">Difference</option>
+        </select>
         
-        <div v-if="detectionStrategy === 'periodic'">
-          <label class="text-xs text-gray-500">Interval (frames)</label>
+        <div v-if="detectionStrategy === 'periodic'" class="flex items-center gap-2">
+          <label class="text-xs text-gray-500">Interval:</label>
           <input
             v-model.number="detectionInterval"
             type="number"
             min="1"
             max="300"
-            class="input text-sm"
+            class="flex-1 bg-gray-800 text-white text-xs px-2 py-1 rounded border border-gray-600"
           />
         </div>
         
         <button
-          class="btn btn-primary w-full text-sm"
-          :disabled="store.isDetecting"
+          class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white text-xs py-2 rounded"
+          :disabled="store.isDetecting || !store.sessionId"
           @click="runDetection"
         >
-          <span v-if="store.isDetecting">Detecting...</span>
-          <span v-else>🔍 Detect Watermarks</span>
+          {{ store.isDetecting ? 'Detecting...' : '🔍 Detect Watermarks' }}
         </button>
       </div>
     </div>
     
     <!-- Masks Section -->
-    <div class="border-t border-gray-700 pt-4">
-      <h3 class="text-sm font-medium text-gray-400 mb-2">
+    <div class="border-t border-gray-700 pt-3">
+      <h3 class="text-xs font-medium text-gray-400 uppercase mb-2">
         Masks ({{ store.masks.length }})
       </h3>
       
-      <div v-if="store.masks.length === 0" class="text-xs text-gray-500">
-        No masks yet. Use detection or manual tools.
+      <div v-if="store.masks.length === 0" class="text-xs text-gray-500 bg-gray-800 rounded p-2">
+        No masks yet. Use auto detection or draw manually.
       </div>
       
-      <div v-else class="space-y-2 max-h-48 overflow-y-auto">
+      <div v-else class="space-y-1 max-h-32 overflow-y-auto">
         <div
           v-for="mask in store.masks"
           :key="mask.region_id"
-          class="flex items-center justify-between bg-gray-800 rounded p-2 text-xs"
+          class="flex items-center justify-between bg-gray-800 rounded px-2 py-1 text-xs"
         >
-          <div>
-            <div class="text-white">
-              {{ mask.source === 'auto' ? '🤖' : '✏️' }}
-              Frame {{ mask.start_frame }}-{{ mask.end_frame }}
-            </div>
-            <div class="text-gray-500">
-              {{ mask.source }}
-              <span v-if="mask.confidence < 1">
-                ({{ (mask.confidence * 100).toFixed(0) }}%)
-              </span>
-            </div>
-          </div>
+          <span class="text-gray-300">
+            {{ mask.source === 'auto' ? '🤖' : '✏️' }}
+            F{{ mask.start_frame }}-{{ mask.end_frame }}
+          </span>
           <button
-            class="text-red-400 hover:text-red-300"
+            class="text-red-400 hover:text-red-300 ml-2"
             @click="store.deleteMask(mask.region_id)"
           >
             ✕
@@ -162,80 +151,56 @@ function resetAll() {
     </div>
     
     <!-- Processing Section -->
-    <div class="border-t border-gray-700 pt-4">
-      <h3 class="text-sm font-medium text-gray-400 mb-2">Processing</h3>
+    <div class="border-t border-gray-700 pt-3">
+      <h3 class="text-xs font-medium text-gray-400 uppercase mb-2">Process</h3>
       
-      <div class="space-y-3">
-        <div>
-          <label class="text-xs text-gray-500">Model</label>
-          <select v-model="inpaintModel" class="select text-sm">
-            <option value="propainter">ProPainter</option>
-            <option value="lama">LaMa</option>
-          </select>
-        </div>
+      <div class="space-y-2">
+        <select v-model="inpaintModel" class="w-full bg-gray-800 text-white text-xs px-2 py-1.5 rounded border border-gray-600">
+          <option value="lama">LaMa (Fast)</option>
+          <option value="propainter">ProPainter (Better)</option>
+        </select>
         
-        <div>
-          <label class="flex items-center gap-2 text-xs text-gray-500">
-            <input v-model="useFp16" type="checkbox" class="rounded" />
-            FP16 (faster, less memory)
-          </label>
-        </div>
+        <label class="flex items-center gap-2 text-xs text-gray-400">
+          <input v-model="useFp16" type="checkbox" class="rounded" />
+          FP16 (less memory)
+        </label>
         
-        <div>
-          <label class="text-xs text-gray-500">Resize Ratio</label>
-          <input
-            v-model.number="resizeRatio"
-            type="range"
-            min="0.25"
-            max="1"
-            step="0.25"
-            class="w-full"
-          />
-          <span class="text-xs text-gray-400">{{ resizeRatio }}x</span>
-        </div>
-        
-        <div>
-          <label class="flex items-center gap-2 text-xs text-gray-500">
-            <input v-model="keepAudio" type="checkbox" class="rounded" />
-            Keep Audio
-          </label>
-        </div>
+        <label class="flex items-center gap-2 text-xs text-gray-400">
+          <input v-model="keepAudio" type="checkbox" class="rounded" />
+          Keep Audio
+        </label>
         
         <button
-          class="btn btn-success w-full text-sm"
-          :disabled="store.isProcessing || !hasMasks"
+          class="w-full bg-green-600 hover:bg-green-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white text-xs py-2 rounded"
+          :disabled="!canProcess"
           @click="runProcessing"
         >
-          <span v-if="store.isProcessing">
-            Processing... {{ store.processingProgress }}%
-          </span>
-          <span v-else>🚀 Process Video</span>
+          {{ store.isProcessing ? `Processing ${store.processingProgress}%` : '🚀 Process Video' }}
         </button>
         
-        <!-- Progress bar -->
-        <div v-if="store.isProcessing" class="w-full bg-gray-700 rounded-full h-2">
+        <!-- Progress -->
+        <div v-if="store.isProcessing" class="w-full bg-gray-700 rounded-full h-1.5">
           <div
-            class="bg-green-500 h-2 rounded-full transition-all duration-300"
+            class="bg-green-500 h-1.5 rounded-full transition-all"
             :style="{ width: `${store.processingProgress}%` }"
           />
         </div>
+        
+        <!-- Download -->
+        <button
+          v-if="store.processingProgress === 100"
+          class="w-full bg-blue-600 hover:bg-blue-700 text-white text-xs py-2 rounded"
+          @click="downloadResult"
+        >
+          ⬇️ Download Result
+        </button>
       </div>
     </div>
     
-    <!-- Download Section -->
-    <div v-if="store.processingProgress === 100" class="border-t border-gray-700 pt-4">
-      <button
-        class="btn btn-primary w-full text-sm"
-        @click="downloadResult"
-      >
-        ⬇️ Download Result
-      </button>
-    </div>
-    
     <!-- Reset -->
-    <div class="border-t border-gray-700 pt-4 mt-auto">
+    <div class="border-t border-gray-700 pt-3">
       <button
-        class="btn btn-danger w-full text-sm"
+        class="w-full bg-red-600 hover:bg-red-700 text-white text-xs py-2 rounded"
         @click="resetAll"
       >
         🔄 New Video

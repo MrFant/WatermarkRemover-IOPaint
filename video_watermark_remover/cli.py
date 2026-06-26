@@ -1,7 +1,14 @@
 """Command-line interface for Video Watermark Remover"""
 
-import typer
+import sys
 from pathlib import Path
+
+# Ensure project root is in sys.path for absolute imports
+_project_dir = Path(__file__).parent
+if str(_project_dir) not in sys.path:
+    sys.path.insert(0, str(_project_dir))
+
+import typer
 from typing import Optional
 from enum import Enum
 from loguru import logger
@@ -49,13 +56,13 @@ def process(
     no_audio: bool = typer.Option(False, "--no-audio", help="Don't keep audio"),
 ):
     """Process video to remove watermarks"""
-    from ..backend.core.processor import (
+    from backend.core.processor import (
         VideoProcessor,
         ProcessingConfig,
         ProcessingMode,
     )
-    from ..backend.core.detector import DetectionStrategy
-    from ..backend.core.inpainter import InpaintModel
+    from backend.core.detector import DetectionStrategy
+    from backend.core.inpainter import InpaintModel
     
     # Map CLI options to enums
     strategy_map = {
@@ -131,8 +138,8 @@ def detect(
     interval: int = typer.Option(30, "--interval", help="Detection interval"),
 ):
     """Detect watermarks in video (detection only)"""
-    from ..backend.core.detector import WatermarkDetector, DetectionStrategy
-    from ..backend.core.video_io import VideoIO
+    from backend.core.detector import WatermarkDetector, DetectionStrategy
+    from backend.core.video_io import VideoIO
     
     # Map strategy
     strategy_map = {
@@ -242,7 +249,7 @@ def download_models(
     output: Path = typer.Option(Path("models"), "--output", "-o", help="Output directory"),
 ):
     """Download model weights"""
-    from ..backend.core.inpainter import VideoInpainter, InpaintModel
+    from backend.core.inpainter import VideoInpainter, InpaintModel
     
     model_map = {
         Model.propainter: InpaintModel.PROPINTER,

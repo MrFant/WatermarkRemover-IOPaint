@@ -234,8 +234,8 @@ type AppAction = {
 
   adjustMask: (operate: AdjustMaskOperate) => Promise<void>
   clearMask: () => void
+  removeExtraMask: (index: number) => void
 }
-
 const defaultValues: AppState = {
   file: null,
   paintByExampleFile: null,
@@ -404,7 +404,7 @@ export const useStore = createWithEqualityFn<AppState & AppAction>()(
       },
 
       getCurrentTargetFile: async (): Promise<File> => {
-        const file = get().file! // 一定是在 file 加载了以后才可能调用这个函数
+        const file = get().file! // 一定是�?file 加载了以后才可能调用这个函数
         const renders = get().editorState.renders
 
         let targetFile = file
@@ -458,7 +458,7 @@ export const useStore = createWithEqualityFn<AppState & AppAction>()(
           extraMasks.length === 0 &&
           !settings.showExtender
 
-        // useLastLineGroup 的影响
+        // useLastLineGroup 的影�?
         // 1. 使用上一次的 mask
         // 2. 结果替换当前 render
         let maskImages: HTMLImageElement[] = []
@@ -979,7 +979,7 @@ export const useStore = createWithEqualityFn<AppState & AppAction>()(
       },
 
       setImageSize: (width: number, height: number) => {
-        // 根据图片尺寸调整 brushSize 的 scale
+        // 根据图片尺寸调整 brushSize �?scale
         set((state) => {
           state.imageWidth = width
           state.imageHeight = height
@@ -1140,6 +1140,11 @@ export const useStore = createWithEqualityFn<AppState & AppAction>()(
         set((state) => {
           state.editorState.extraMasks = []
           state.editorState.curLineGroup = []
+        })
+      },
+      removeExtraMask: (index: number) => {
+        set((state) => {
+          state.editorState.extraMasks = state.editorState.extraMasks.filter((_, i) => i !== index) as any
         })
       },
     })),

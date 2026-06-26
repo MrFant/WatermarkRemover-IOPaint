@@ -12,60 +12,73 @@ const activeTool = ref<'select' | 'rect' | 'brush' | 'eraser'>('select')
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col">
+  <div class="h-screen flex flex-col bg-gray-800 text-white overflow-hidden">
     <!-- Header -->
-    <header class="bg-gray-900 border-b border-gray-700 px-6 py-3">
+    <header class="bg-gray-900 border-b border-gray-700 px-4 py-2 flex-shrink-0">
       <div class="flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="text-2xl">🎬</div>
-          <h1 class="text-xl font-bold">Video Watermark Remover</h1>
+        <div class="flex items-center gap-2">
+          <span class="text-lg">🎬</span>
+          <h1 class="text-base font-semibold">Video Watermark Remover</h1>
         </div>
-        <div v-if="store.session" class="flex items-center gap-4 text-sm text-gray-400">
+        <div v-if="store.session" class="flex items-center gap-3 text-xs text-gray-400">
           <span>{{ store.session.filename }}</span>
           <span>{{ store.session.width }}x{{ store.session.height }}</span>
-          <span>{{ store.fps.toFixed(1) }} fps</span>
+          <span>{{ store.fps.toFixed(1) }}fps</span>
           <span>{{ store.duration.toFixed(1) }}s</span>
         </div>
       </div>
     </header>
 
-    <!-- Main Content -->
-    <main class="flex-1 flex">
+    <!-- Main -->
+    <div class="flex-1 flex overflow-hidden">
       <!-- Upload Screen -->
       <div v-if="!store.session" class="flex-1 flex items-center justify-center">
         <UploadPanel />
       </div>
 
-      <!-- Editor Screen -->
+      <!-- Editor -->
       <template v-else>
-        <!-- Left Panel - Tools -->
-        <aside class="w-64 bg-gray-900 border-r border-gray-700 p-4 flex flex-col gap-4">
+        <!-- Left Panel -->
+        <aside class="w-56 bg-gray-900 border-r border-gray-700 overflow-y-auto flex-shrink-0">
           <ControlPanel v-model:tool="activeTool" />
         </aside>
 
-        <!-- Center - Video & Canvas -->
-        <div class="flex-1 flex flex-col">
-          <!-- Video Player -->
-          <div class="flex-1 relative bg-black">
+        <!-- Center -->
+        <div class="flex-1 flex flex-col overflow-hidden">
+          <!-- Video -->
+          <div class="flex-1 relative overflow-hidden bg-black">
             <VideoPlayer />
             <AnnotationCanvas :tool="activeTool" />
           </div>
-
+          
           <!-- Timeline -->
-          <div class="h-32 bg-gray-900 border-t border-gray-700">
+          <div class="h-24 bg-gray-900 border-t border-gray-700 flex-shrink-0">
             <Timeline />
           </div>
         </div>
       </template>
-    </main>
+    </div>
 
-    <!-- Error Toast -->
-    <div
-      v-if="store.error"
-      class="fixed bottom-4 right-4 bg-red-600 text-white px-4 py-3 rounded-lg shadow-lg flex items-center gap-2"
-    >
-      <span>{{ store.error }}</span>
-      <button @click="store.error = ''" class="hover:text-gray-200">✕</button>
+    <!-- Toasts -->
+    <div class="fixed bottom-28 right-4 flex flex-col gap-2 z-50">
+      <div
+        v-if="store.error"
+        class="bg-red-600 text-white px-3 py-2 rounded shadow-lg text-xs max-w-xs"
+      >
+        <div class="flex items-start gap-2">
+          <span class="flex-1">{{ store.error }}</span>
+          <button @click="store.error = ''" class="font-bold">✕</button>
+        </div>
+      </div>
+      <div
+        v-if="store.successMessage"
+        class="bg-green-600 text-white px-3 py-2 rounded shadow-lg text-xs max-w-xs"
+      >
+        <div class="flex items-start gap-2">
+          <span class="flex-1">{{ store.successMessage }}</span>
+          <button @click="store.successMessage = ''" class="font-bold">✕</button>
+        </div>
+      </div>
     </div>
   </div>
 </template>

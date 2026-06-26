@@ -10,3 +10,7 @@ IOPaint.egg-info/
 venv/
 tmp/
 iopaint/web_app/
+
+pip_output.txt
+pip_torch.txt
+video_watermark_remover/frontend/node_modules/

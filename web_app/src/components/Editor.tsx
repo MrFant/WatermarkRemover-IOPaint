@@ -21,7 +21,7 @@ import {
   mouseXY,
   srcToFile,
 } from "@/lib/utils"
-import { Eraser, Eye, Redo, Undo, Expand, Download } from "lucide-react"
+import { Eraser, Eye, Redo, Undo, Expand, Download, X, Layers } from "lucide-react"
 import { useImage } from "@/hooks/useImage"
 import { Slider } from "./ui/slider"
 import { PluginName } from "@/lib/types"
@@ -72,6 +72,9 @@ export default function Editor(props: EditorProps) {
     isCropperExtenderResizing,
     decreaseBaseBrushSize,
     increaseBaseBrushSize,
+    removeExtraMask,
+    clearMask,
+    runRenderablePlugin,
   ] = useStore((state) => [
     state.disableShortCuts,
     state.windowSize,
@@ -97,11 +100,15 @@ export default function Editor(props: EditorProps) {
     state.isCropperExtenderResizing,
     state.decreaseBaseBrushSize,
     state.increaseBaseBrushSize,
+    state.removeExtraMask,
+    state.clearMask,
+    state.runRenderablePlugin,
   ])
   const baseBrushSize = useStore((state) => state.editorState.baseBrushSize)
   const brushSize = useStore((state) => state.getBrushSize())
   const renders = useStore((state) => state.editorState.renders)
   const extraMasks = useStore((state) => state.editorState.extraMasks)
+  const serverConfig = useStore((state) => state.serverConfig)
   const temporaryMasks = useStore((state) => state.editorState.temporaryMasks)
   const lineGroups = useStore((state) => state.editorState.lineGroups)
   const curLineGroup = useStore((state) => state.editorState.curLineGroup)
@@ -126,6 +133,7 @@ export default function Editor(props: EditorProps) {
   const [initialCentered, setInitialCentered] = useState(false)
 
   const [isDraging, setIsDraging] = useState(false)
+  const [showMaskList, setShowMaskList] = useState(false)
 
   const [sliderPos, setSliderPos] = useState<number>(0)
   const [isChangingBrushSizeByWheel, setIsChangingBrushSizeByWheel] =
@@ -288,6 +296,20 @@ export default function Editor(props: EditorProps) {
     initialCentered,
     getCurrentWidthHeight,
   ])
+
+  // Auto-trigger YOLO watermark detection when image is loaded
+  useEffect(() => {
+    if (!isOriginalLoaded || renders.length > 0) {
+      return
+    }
+    clearMask()
+    const hasYolo = serverConfig.plugins.some(
+      (p: any) => p.name === 'YOLOWatermark'
+    )
+    if (hasYolo) {
+      runRenderablePlugin(true, 'YOLOWatermark')
+    }
+  }, [isOriginalLoaded, file])
 
   useEffect(() => {
     console.log("[useEffect] centerView")
@@ -893,8 +915,8 @@ export default function Editor(props: EditorProps) {
   }
 
   const handleScroll = (event: React.WheelEvent<HTMLDivElement>) => {
-    // deltaY 是垂直滚动增量，正值表示向下滚动，负值表示向上滚动
-    // deltaX 是水平滚动增量，正值表示向右滚动，负值表示向左滚动
+    // deltaY 是垂直滚动增量，正值表示向下滚动，负值表示向上滚�?
+    // deltaX 是水平滚动增量，正值表示向右滚动，负值表示向左滚�?
     if (!isChangingBrushSizeByWheel) {
       return
     }
@@ -973,7 +995,7 @@ export default function Editor(props: EditorProps) {
             }}
             onPointerUp={() => {
               window.setTimeout(() => {
-                // 防止快速点击 show original image 按钮时图片消失
+                // 防止快速点�?show original image 按钮时图片消�?
                 setSliderPos(0)
               }, 10)
 
@@ -993,6 +1015,39 @@ export default function Editor(props: EditorProps) {
             <Download />
           </IconButton>
 
+          <div className="relative">
+            <IconButton
+              tooltip="Mask list"
+              disabled={extraMasks.length === 0}
+              onClick={() => setShowMaskList(!showMaskList)}
+            >
+              <Layers />
+              {extraMasks.length > 0 && (
+                <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] rounded-full w-4 h-4 flex items-center justify-center">{extraMasks.length}</span>
+              )}
+            </IconButton>
+            {showMaskList && extraMasks.length > 0 && (
+              <div className="absolute bottom-12 right-0 bg-background border rounded-lg shadow-lg p-2 min-w-[200px] max-h-[300px] overflow-y-auto z-50">
+                <div className="text-xs font-medium mb-2 text-muted-foreground">Masks ({extraMasks.length})</div>
+                {extraMasks.map((mask, index) => (
+                  <div key={index} className="flex items-center gap-2 py-1 px-1 hover:bg-accent rounded">
+                    <img
+                      src={mask.src}
+                      className="w-10 h-10 object-contain border rounded bg-white"
+                      alt={`Mask ${index + 1}`}
+                    />
+                    <span className="text-xs flex-1">Mask {index + 1}</span>
+                    <button
+                      className="text-muted-foreground hover:text-destructive p-0.5"
+                      onClick={() => removeExtraMask(index)}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           {settings.enableManualInpainting &&
           settings.model.model_type === "inpaint" ? (
             <IconButton

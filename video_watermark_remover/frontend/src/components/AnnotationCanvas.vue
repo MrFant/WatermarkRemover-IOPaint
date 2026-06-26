@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useVideoStore } from '../stores/video'
 
 const props = defineProps<{
@@ -8,52 +8,63 @@ const props = defineProps<{
 
 const store = useVideoStore()
 const canvasRef = ref<HTMLCanvasElement | null>(null)
+const containerRef = ref<HTMLDivElement | null>(null)
 const ctx = ref<CanvasRenderingContext2D | null>(null)
 
-// Drawing state
 const isDrawing = ref(false)
 const startX = ref(0)
 const startY = ref(0)
 const lastX = ref(0)
 const lastY = ref(0)
-
-// Brush settings
 const brushSize = ref(20)
 
-// Initialize canvas
+// Store drawn paths for redrawing on frame change
+interface DrawnPath {
+  type: 'rect' | 'brush' | 'eraser'
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  size: number
+}
+
+const currentPaths = ref<DrawnPath[]>([])
+
 onMounted(() => {
   if (canvasRef.value) {
     ctx.value = canvasRef.value.getContext('2d')
-    resizeCanvas()
-    window.addEventListener('resize', resizeCanvas)
   }
+  resizeCanvas()
+  window.addEventListener('resize', resizeCanvas)
 })
 
 onUnmounted(() => {
   window.removeEventListener('resize', resizeCanvas)
 })
 
-function resizeCanvas() {
-  if (!canvasRef.value) return
-  
-  const parent = canvasRef.value.parentElement
-  if (!parent) return
-  
-  canvasRef.value.width = parent.clientWidth
-  canvasRef.value.height = parent.clientHeight
-  
-  // Redraw if needed
-  redrawCanvas()
+watch(() => props.tool, () => {
+  if (props.tool === 'select') {
+    clearCanvas()
+  } else {
+    redrawPaths()
+  }
+})
+
+watch(() => store.currentFrame, async () => {
+  currentPaths.value = []
+  await nextTick()
+  clearCanvas()
+  drawExistingMaskOverlay()
+})
+
+async function resizeCanvas() {
+  if (!canvasRef.value || !containerRef.value) return
+  canvasRef.value.width = containerRef.value.clientWidth
+  canvasRef.value.height = containerRef.value.clientHeight
 }
 
-function redrawCanvas() {
-  // Canvas content is maintained automatically
-}
-
-// Get canvas coordinates
 function getCanvasCoords(e: MouseEvent): { x: number; y: number } {
   if (!canvasRef.value) return { x: 0, y: 0 }
-  
   const rect = canvasRef.value.getBoundingClientRect()
   return {
     x: e.clientX - rect.left,
@@ -61,29 +72,33 @@ function getCanvasCoords(e: MouseEvent): { x: number; y: number } {
   }
 }
 
-// Mouse handlers
 function handleMouseDown(e: MouseEvent) {
   if (props.tool === 'select') return
-  
+
   const coords = getCanvasCoords(e)
   isDrawing.value = true
   startX.value = coords.x
   startY.value = coords.y
   lastX.value = coords.x
   lastY.value = coords.y
-  
+
   if (props.tool === 'brush' || props.tool === 'eraser') {
     drawBrush(coords.x, coords.y)
+    currentPaths.value.push({
+      type: props.tool,
+      x1: coords.x, y1: coords.y,
+      x2: coords.x, y2: coords.y,
+      size: brushSize.value,
+    })
   }
 }
 
 function handleMouseMove(e: MouseEvent) {
   if (!isDrawing.value) return
-  
+
   const coords = getCanvasCoords(e)
-  
+
   if (props.tool === 'rect') {
-    // Preview rectangle
     drawRectPreview(coords.x, coords.y)
   } else if (props.tool === 'brush') {
     drawLine(lastX.value, lastY.value, coords.x, coords.y)
@@ -98,30 +113,38 @@ function handleMouseMove(e: MouseEvent) {
 
 function handleMouseUp(e: MouseEvent) {
   if (!isDrawing.value) return
-  
+
   const coords = getCanvasCoords(e)
-  
+
   if (props.tool === 'rect') {
-    // Finalize rectangle
+    const x = Math.min(startX.value, coords.x)
+    const y = Math.min(startY.value, coords.y)
+    const w = Math.abs(coords.x - startX.value)
+    const h = Math.abs(coords.y - startY.value)
+    if (w > 2 && h > 2) {
+      currentPaths.value.push({
+        type: 'rect',
+        x1: x, y1: y,
+        x2: x + w, y2: y + h,
+        size: 0,
+      })
+    }
     drawRect(coords.x, coords.y)
   }
-  
+
   isDrawing.value = false
 }
 
-// Drawing functions
 function drawBrush(x: number, y: number) {
   if (!ctx.value) return
-  
   ctx.value.beginPath()
   ctx.value.arc(x, y, brushSize.value / 2, 0, Math.PI * 2)
-  ctx.value.fillStyle = 'rgba(239, 68, 68, 0.5)' // Red with transparency
+  ctx.value.fillStyle = 'rgba(239, 68, 68, 0.5)'
   ctx.value.fill()
 }
 
 function drawLine(x1: number, y1: number, x2: number, y2: number) {
   if (!ctx.value) return
-  
   ctx.value.beginPath()
   ctx.value.moveTo(x1, y1)
   ctx.value.lineTo(x2, y2)
@@ -134,10 +157,8 @@ function drawLine(x1: number, y1: number, x2: number, y2: number) {
 
 function eraseLine(x1: number, y1: number, x2: number, y2: number) {
   if (!ctx.value) return
-  
   ctx.value.save()
   ctx.value.globalCompositeOperation = 'destination-out'
-  
   ctx.value.beginPath()
   ctx.value.moveTo(x1, y1)
   ctx.value.lineTo(x2, y2)
@@ -146,22 +167,18 @@ function eraseLine(x1: number, y1: number, x2: number, y2: number) {
   ctx.value.lineCap = 'round'
   ctx.value.lineJoin = 'round'
   ctx.value.stroke()
-  
   ctx.value.restore()
 }
 
 function drawRectPreview(endX: number, endY: number) {
   if (!ctx.value || !canvasRef.value) return
-  
-  // Clear and redraw
-  ctx.value.clearRect(0, 0, canvasRef.value.width, canvasRef.value.height)
-  
-  // Draw rectangle preview
+  redrawPaths()
+
   const x = Math.min(startX.value, endX)
   const y = Math.min(startY.value, endY)
   const w = Math.abs(endX - startX.value)
   const h = Math.abs(endY - startY.value)
-  
+
   ctx.value.fillStyle = 'rgba(239, 68, 68, 0.3)'
   ctx.value.strokeStyle = 'rgba(239, 68, 68, 0.8)'
   ctx.value.lineWidth = 2
@@ -171,98 +188,180 @@ function drawRectPreview(endX: number, endY: number) {
 
 function drawRect(endX: number, endY: number) {
   if (!ctx.value) return
-  
+
   const x = Math.min(startX.value, endX)
   const y = Math.min(startY.value, endY)
   const w = Math.abs(endX - startX.value)
   const h = Math.abs(endY - startY.value)
-  
+
   ctx.value.fillStyle = 'rgba(239, 68, 68, 0.5)'
   ctx.value.fillRect(x, y, w, h)
 }
 
-// Clear canvas
+function redrawPaths() {
+  if (!ctx.value || !canvasRef.value) return
+  ctx.value.clearRect(0, 0, canvasRef.value.width, canvasRef.value.height)
+
+  for (const p of currentPaths.value) {
+    if (p.type === 'rect') {
+      ctx.value.fillStyle = 'rgba(239, 68, 68, 0.5)'
+      ctx.value.fillRect(p.x1, p.y1, p.x2 - p.x1, p.y2 - p.y1)
+    } else if (p.type === 'brush') {
+      ctx.value.beginPath()
+      ctx.value.moveTo(p.x1, p.y1)
+      ctx.value.lineTo(p.x2, p.y2)
+      ctx.value.strokeStyle = 'rgba(239, 68, 68, 0.5)'
+      ctx.value.lineWidth = p.size
+      ctx.value.lineCap = 'round'
+      ctx.value.lineJoin = 'round'
+      ctx.value.stroke()
+    }
+  }
+}
+
 function clearCanvas() {
   if (!ctx.value || !canvasRef.value) return
   ctx.value.clearRect(0, 0, canvasRef.value.width, canvasRef.value.height)
 }
 
-// Get mask as base64
-function getMaskBase64(): string {
-  if (!canvasRef.value) return ''
-  
-  // Create a temporary canvas with mask only
-  const tempCanvas = document.createElement('canvas')
-  tempCanvas.width = store.session?.width || 1920
-  tempCanvas.height = store.session?.height || 1080
-  const tempCtx = tempCanvas.getContext('2d')
-  
-  if (!tempCtx) return ''
-  
-  // Fill with black
-  tempCtx.fillStyle = 'black'
-  tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height)
-  
-  // Draw mask in white
-  tempCtx.fillStyle = 'white'
-  // Scale and draw from annotation canvas
-  const scaleX = tempCanvas.width / canvasRef.value.width
-  const scaleY = tempCanvas.height / canvasRef.value.height
-  tempCtx.scale(scaleX, scaleY)
-  tempCtx.drawImage(canvasRef.value, 0, 0)
-  
-  return tempCanvas.toDataURL('image/png').split(',')[1]
+function drawExistingMaskOverlay() {
+  if (!canvasRef.value || !store.session) return
+
+  const existingMask = store.masks.find(m => {
+    return m.source === 'manual' &&
+      store.currentFrame >= m.start_frame &&
+      store.currentFrame <= m.end_frame
+  })
+
+  if (!existingMask) return
+
+  const tempImg = new Image()
+  tempImg.onload = () => {
+    if (!ctx.value || !canvasRef.value) return
+    ctx.value.save()
+    ctx.value.globalAlpha = 0.4
+    ctx.value.drawImage(tempImg, 0, 0, canvasRef.value.width, canvasRef.value.height)
+    ctx.value.restore()
+  }
+  tempImg.src = existingMask.mask_data || ''
 }
 
-// Save mask to store
+function getMaskBase64(): string {
+  if (!canvasRef.value || !store.session) return ''
+
+  const videoW = store.session.width
+  const videoH = store.session.height
+  const canvasW = canvasRef.value.width
+  const canvasH = canvasRef.value.height
+
+  const tempCanvas = document.createElement('canvas')
+  tempCanvas.width = videoW
+  tempCanvas.height = videoH
+  const tempCtx = tempCanvas.getContext('2d')
+  if (!tempCtx) return ''
+
+  tempCtx.fillStyle = 'black'
+  tempCtx.fillRect(0, 0, videoW, videoH)
+
+  const scaleX = videoW / canvasW
+  const scaleY = videoH / canvasH
+
+  for (const p of currentPaths.value) {
+    if (p.type === 'rect') {
+      tempCtx.fillStyle = 'white'
+      tempCtx.fillRect(
+        p.x1 * scaleX,
+        p.y1 * scaleY,
+        (p.x2 - p.x1) * scaleX,
+        (p.y2 - p.y1) * scaleY
+      )
+    } else if (p.type === 'brush') {
+      tempCtx.beginPath()
+      tempCtx.moveTo(p.x1 * scaleX, p.y1 * scaleY)
+      tempCtx.lineTo(p.x2 * scaleX, p.y2 * scaleY)
+      tempCtx.strokeStyle = 'white'
+      tempCtx.lineWidth = p.size * Math.max(scaleX, scaleY)
+      tempCtx.lineCap = 'round'
+      tempCtx.lineJoin = 'round'
+      tempCtx.stroke()
+    }
+  }
+
+    const dataUrl = tempCanvas.toDataURL('image/png')
+  const commaIndex = dataUrl.indexOf(',')
+  if (commaIndex < 0) return ''
+  return dataUrl.substring(commaIndex + 1)
+}
+
 async function saveMask() {
+  if (currentPaths.value.length === 0) return
+
   const maskBase64 = getMaskBase64()
   if (!maskBase64) return
-  
-  // Use current frame or selection from timeline
-  const startFrame = store.currentFrame
-  const endFrame = store.currentFrame
-  
-  await store.addManualMask(startFrame, endFrame, maskBase64, 'manual')
+
+  await store.addManualMask(
+    store.currentFrame,
+    store.currentFrame,
+    maskBase64,
+    'manual'
+  )
+
+  currentPaths.value = []
   clearCanvas()
+  drawExistingMaskOverlay()
 }
 
-// Expose methods
 defineExpose({
   clearCanvas,
   getMaskBase64,
   saveMask,
+  resizeCanvas,
 })
 </script>
 
 <template>
-  <canvas
-    ref="canvasRef"
-    class="absolute inset-0 z-10"
-    :class="{
-      'cursor-crosshair': tool === 'rect',
-      'cursor-cell': tool === 'brush' || tool === 'eraser',
-      'cursor-default': tool === 'select',
-    }"
-    @mousedown="handleMouseDown"
-    @mousemove="handleMouseMove"
-    @mouseup="handleMouseUp"
-    @mouseleave="handleMouseUp"
-  />
-  
-  <!-- Brush size indicator -->
-  <div
-    v-if="tool === 'brush' || tool === 'eraser'"
-    class="absolute bottom-20 left-4 bg-gray-900/90 rounded-lg p-3 flex flex-col gap-2"
-  >
-    <label class="text-xs text-gray-400">Brush Size</label>
-    <input
-      v-model.number="brushSize"
-      type="range"
-      min="5"
-      max="100"
-      class="w-32"
+  <div ref="containerRef" class="absolute inset-0 z-20">
+    <canvas
+      ref="canvasRef"
+      class="absolute inset-0"
+      :class="{
+        'cursor-crosshair': tool === 'rect',
+        'cursor-cell': tool === 'brush' || tool === 'eraser',
+        'pointer-events-none': tool === 'select',
+      }"
+      @mousedown="handleMouseDown"
+      @mousemove="handleMouseMove"
+      @mouseup="handleMouseUp"
+      @mouseleave="handleMouseUp"
     />
-    <span class="text-xs text-white text-center">{{ brushSize }}px</span>
+
+    <!-- Brush size control -->
+    <div
+      v-if="tool === 'brush' || tool === 'eraser'"
+      class="absolute top-4 left-4 bg-gray-900/90 rounded-lg p-3 flex flex-col gap-2 z-30"
+    >
+      <label class="text-xs text-gray-400">Brush: {{ brushSize }}px</label>
+      <input
+        v-model.number="brushSize"
+        type="range"
+        min="5"
+        max="100"
+        class="w-32"
+      />
+    </div>
+
+    <!-- Save button for manual tools -->
+    <div
+      v-if="tool !== 'select'"
+      class="absolute top-4 right-4 z-30"
+    >
+      <button
+        class="px-3 py-1.5 bg-green-600 hover:bg-green-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white text-xs rounded"
+        :disabled="currentPaths.length === 0"
+        @click="saveMask"
+      >
+        Save Mask ({{ currentPaths.length }})
+      </button>
+    </div>
   </div>
 </template>

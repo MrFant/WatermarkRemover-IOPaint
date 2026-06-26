@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import List, Optional, Tuple, Dict
 from dataclasses import dataclass
 from enum import Enum
-from loguru import logger
+import logging
 import subprocess
 import tempfile
 import shutil
+
+logger = logging.getLogger(__name__)
 
 from .video_io import VideoIO, VideoInfo
 from .detector import WatermarkDetector, DetectionStrategy, DetectionResult
@@ -38,6 +40,8 @@ class ProcessingConfig:
     output_height: Optional[int] = None
     keep_audio: bool = True
     output_codec: str = "mp4v"
+    chunk_size: int = 100  # Number of frames to process at once (for memory management)
+    progress_callback: Optional[callable] = None  # Callback for progress updates
 
 
 @dataclass
@@ -229,45 +233,76 @@ class VideoProcessor:
                 )
                 detection_count = len(detections)
             
-            # Step 2: Read all frames
-            logger.info("Step 2: Reading video frames...")
-            frames = self.video_io.read_frames()
-            total_frames = len(frames)
+            total_frames = self.video_io.info.total_frames
+            logger.info(f"Step 2: Processing {total_frames} frames in chunks of {config.chunk_size}...")
             
-            # Step 3: Generate masks for all frames
-            logger.info("Step 3: Generating masks...")
-            masks = self.mask_manager.get_masks_for_range(0, total_frames - 1)
+            # Process in chunks to avoid memory overflow
+            temp_output = tempfile.mktemp(suffix=".mp4")
+            all_result_frames = []
             
-            # Step 4: Inpaint video
-            logger.info("Step 4: Inpainting video...")
-            inpaint_config = InpaintConfig(
-                model=config.inpaint_model,
-                fp16=config.fp16,
-                resize_ratio=config.resize_ratio,
-                width=config.output_width,
-                height=config.output_height
-            )
-            
-            result_frames = self.inpainter.inpaint_video(
-                frames,
-                masks,
-                config=inpaint_config
-            )
+            for chunk_start in range(0, total_frames, config.chunk_size):
+                chunk_end = min(chunk_start + config.chunk_size, total_frames)
+                chunk_idx = chunk_start // config.chunk_size
+                total_chunks = (total_frames + config.chunk_size - 1) // config.chunk_size
+                
+                logger.info(f"Processing chunk {chunk_idx + 1}/{total_chunks} "
+                           f"(frames {chunk_start}-{chunk_end - 1})")
+                
+                # Report progress
+                if config.progress_callback:
+                    progress = (chunk_start / total_frames) * 90  # 0-90% for processing
+                    config.progress_callback(progress, f"Processing frames {chunk_start}-{chunk_end - 1}")
+                
+                # Read chunk of frames
+                frames = self.video_io.read_frames(chunk_start, chunk_end)
+                
+                # Generate masks for this chunk
+                masks = self.mask_manager.get_masks_for_range(chunk_start, chunk_end - 1)
+                
+                # Inpaint chunk
+                inpaint_config = InpaintConfig(
+                    model=config.inpaint_model,
+                    fp16=config.fp16,
+                    resize_ratio=config.resize_ratio,
+                    width=config.output_width,
+                    height=config.output_height
+                )
+                
+                chunk_result_frames = self.inpainter.inpaint_video(
+                    frames,
+                    masks,
+                    config=inpaint_config
+                )
+                
+                all_result_frames.extend(chunk_result_frames)
+                
+                # Free memory
+                del frames, masks, chunk_result_frames
+                import gc
+                gc.collect()
             
             # Step 5: Write output video
             logger.info("Step 5: Writing output video...")
-            temp_output = tempfile.mktemp(suffix=".mp4")
+            if config.progress_callback:
+                config.progress_callback(90, "Writing output video...")
             
             VideoIO.write_video(
-                result_frames,
+                all_result_frames,
                 temp_output,
                 fps=self.video_io.info.fps,
                 codec=config.output_codec
             )
             
+            # Free memory
+            del all_result_frames
+            import gc
+            gc.collect()
+            
             # Step 6: Merge audio (if requested)
             if config.keep_audio:
                 logger.info("Step 6: Merging audio...")
+                if config.progress_callback:
+                    config.progress_callback(95, "Merging audio...")
                 self._merge_audio(
                     self.video_io.info.path,
                     temp_output,
@@ -281,13 +316,16 @@ class VideoProcessor:
             
             processing_time = time.time() - start_time
             
+            if config.progress_callback:
+                config.progress_callback(100, "Complete")
+            
             logger.info(f"Processing completed in {processing_time:.2f}s")
             logger.info(f"Output saved to: {output_path}")
             
             return ProcessingResult(
                 output_path=output_path,
                 total_frames=total_frames,
-                processed_frames=len(result_frames),
+                processed_frames=total_frames,
                 detection_count=detection_count,
                 processing_time=processing_time,
                 success=True
@@ -295,6 +333,8 @@ class VideoProcessor:
             
         except Exception as e:
             logger.error(f"Processing failed: {e}")
+            import traceback
+            traceback.print_exc()
             return ProcessingResult(
                 output_path=output_path,
                 total_frames=0,

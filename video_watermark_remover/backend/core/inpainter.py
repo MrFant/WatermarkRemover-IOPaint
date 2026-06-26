@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 from dataclasses import dataclass
 from enum import Enum
-from loguru import logger
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class InpaintModel(Enum):
@@ -54,59 +56,121 @@ class VideoInpainter:
     def _load_propainter(self):
         """Load ProPainter model"""
         try:
-            import sys
-            from pathlib import Path
-            
-            # Add ProPainter to path if exists
-            propainter_path = Path(__file__).parent.parent.parent / "ProPainter"
-            if propainter_path.exists():
+            # Try to import from installed package
+            from propainter import ProPainter as ProPainterModel
+            import_from = "package"
+        except ImportError:
+            try:
+                # Try to find ProPainter in project dependencies
+                import sys
+                from pathlib import Path
+                
+                # Check common locations for ProPainter
+                possible_paths = [
+                    Path(__file__).parent.parent.parent / "ProPainter",
+                    Path(__file__).parent.parent.parent.parent / "ProPainter",
+                    Path.home() / ".cache" / "propainter",
+                ]
+                
+                propainter_path = None
+                for p in possible_paths:
+                    if p.exists() and (p / "model").exists():
+                        propainter_path = p
+                        break
+                
+                if propainter_path is None:
+                    logger.warning("ProPainter not found. Install with: pip install propainter")
+                    logger.info("Falling back to LaMa for inpainting")
+                    return
+                
                 sys.path.insert(0, str(propainter_path))
-            
-            from model.propainter import ProPainter
-            
-            # Model weights path
-            weights_dir = Path(__file__).parent.parent / "models" / "propainter"
-            weights_dir.mkdir(parents=True, exist_ok=True)
-            
-            model_path = weights_dir / "ProPainter.pth"
-            if not model_path.exists():
-                logger.warning(f"ProPainter weights not found at {model_path}")
-                logger.info("Please download from: https://github.com/sczhou/ProPainter/releases")
+                from model.propainter import ProPainter as ProPainterModel
+                import_from = "local"
+            except ImportError as e:
+                logger.warning(f"ProPainter not available: {e}")
+                logger.info("Install with: pip install propainter")
+                logger.info("Falling back to LaMa for inpainting")
                 return
-            
-            logger.info("Loading ProPainter model...")
-            self.model = ProPainter(
+        
+        # Model weights path
+        weights_dir = Path(__file__).parent.parent / "models" / "propainter"
+        weights_dir.mkdir(parents=True, exist_ok=True)
+        
+        model_path = weights_dir / "ProPainter.pth"
+        if not model_path.exists():
+            logger.warning(f"ProPainter weights not found at {model_path}")
+            logger.info("Please download from: https://github.com/sczhou/ProPainter/releases")
+            logger.info("Or run: python cli.py download-models --model propainter")
+            return
+        
+        try:
+            logger.info(f"Loading ProPainter model (from {import_from})...")
+            self.model = ProPainterModel(
                 model_path=str(model_path),
                 device=self.device,
                 fp16=self.fp16
             )
             logger.info("ProPainter model loaded successfully")
-            
-        except ImportError as e:
-            logger.warning(f"ProPainter not available: {e}")
-            logger.info("Install with: pip install propainter")
         except Exception as e:
             logger.error(f"Failed to load ProPainter: {e}")
+            logger.info("Falling back to LaMa for inpainting")
     
     def _load_lama(self):
         """Load LaMa model for frame-by-frame inpainting"""
         try:
-            # Use IOPaint's LaMa model
-            import sys
-            iopaint_path = Path(__file__).parent.parent.parent
-            if iopaint_path.exists():
-                sys.path.insert(0, str(iopaint_path))
+            import torch
+            import torch.nn as nn
             
-            from iopaint.model.lama import LaMa
+            # Try to import from iopaint if available
+            try:
+                from iopaint.model.lama import LaMa
+                logger.info("Loading LaMa model from IOPaint...")
+                self.model = LaMa(device=self.device)
+                logger.info("LaMa model loaded successfully")
+                return
+            except ImportError:
+                pass
             
-            logger.info("Loading LaMa model...")
-            self.model = LaMa(device=self.device)
-            logger.info("LaMa model loaded successfully")
+            # Standalone LaMa implementation using simple inpainting
+            logger.info("IOPaint not found, using standalone inpainting fallback")
             
-        except ImportError as e:
-            logger.warning(f"LaMa not available: {e}")
+            class StandaloneInpainter:
+                """Simple inpainting using OpenCV for when LaMa is not available"""
+                
+                def __init__(self, device="cuda"):
+                    self.device = device
+                    logger.info("Using OpenCV-based inpainting (lower quality than LaMa)")
+                
+                def __call__(self, frame, mask):
+                    import cv2
+                    import numpy as np
+                    
+                    # Ensure frame is BGR for OpenCV
+                    if len(frame.shape) == 3 and frame.shape[2] == 3:
+                        # Assume RGB input, convert to BGR
+                        frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+                    else:
+                        frame_bgr = frame
+                    
+                    # Ensure mask is single channel
+                    if len(mask.shape) == 3:
+                        mask_gray = mask[:, :, 0]
+                    else:
+                        mask_gray = mask
+                    
+                    # Binary mask
+                    mask_binary = (mask_gray > 127).astype(np.uint8) * 255
+                    
+                    # Inpaint using OpenCV
+                    result = cv2.inpaint(frame_bgr, mask_binary, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+                    
+                    # Convert back to RGB
+                    return cv2.cvtColor(result, cv2.COLOR_BGR2RGB)
+            
+            self.model = StandaloneInpainter(device=self.device)
+            
         except Exception as e:
-            logger.error(f"Failed to load LaMa: {e}")
+            logger.error(f"Failed to initialize inpainting model: {e}")
     
     def inpaint_video(
         self,

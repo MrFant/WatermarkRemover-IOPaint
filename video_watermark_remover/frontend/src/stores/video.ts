@@ -19,6 +19,11 @@ export const useVideoStore = defineStore('video', () => {
   const processingProgress = ref<number>(0)
   
   const error = ref<string>('')
+  const successMessage = ref<string>('')
+  
+  // Playback control
+  let playbackTimer: number | null = null
+  let isLoadingFrame = false
   
   // Computed
   const sessionId = computed(() => session.value?.session_id ?? null)
@@ -35,17 +40,24 @@ export const useVideoStore = defineStore('video', () => {
   async function uploadVideo(file: File) {
     isUploading.value = true
     error.value = ''
+    successMessage.value = ''
     
     try {
+      console.log('Uploading video:', file.name)
       session.value = await videoApi.uploadVideo(file)
       currentFrame.value = 0
       detections.value = []
       masks.value = []
       
+      console.log('Video uploaded, session:', session.value.session_id)
+      
       // Load first frame
       await loadFrame(0)
+      successMessage.value = 'Video uploaded successfully'
     } catch (e: any) {
-      error.value = e.response?.data?.detail || e.message || 'Upload failed'
+      const msg = e.response?.data?.detail || e.message || 'Upload failed'
+      error.value = msg
+      console.error('Upload error:', e)
       throw e
     } finally {
       isUploading.value = false
@@ -53,13 +65,18 @@ export const useVideoStore = defineStore('video', () => {
   }
   
   async function loadFrame(frameIndex: number) {
-    if (!sessionId.value) return
+    if (!sessionId.value || isLoadingFrame) return
+    
+    isLoadingFrame = true
     
     try {
-      currentFrameImage.value = await videoApi.getFrame(sessionId.value, frameIndex)
+      const imageData = await videoApi.getFrame(sessionId.value, frameIndex)
+      currentFrameImage.value = imageData
       currentFrame.value = frameIndex
     } catch (e: any) {
       console.error('Failed to load frame:', e)
+    } finally {
+      isLoadingFrame = false
     }
   }
   
@@ -80,21 +97,65 @@ export const useVideoStore = defineStore('video', () => {
     }
   }
   
+  function startPlayback() {
+    if (playbackTimer) return
+    
+    isPlaying.value = true
+    const interval = Math.max(1000 / (fps.value * playbackSpeed.value), 33) // Min 33ms = ~30fps
+    
+    playbackTimer = window.setInterval(async () => {
+      if (isLoadingFrame) return
+      
+      if (currentFrame.value >= totalFrames.value - 1) {
+        stopPlayback()
+        return
+      }
+      
+      await loadFrame(currentFrame.value + 1)
+    }, interval)
+  }
+  
+  function stopPlayback() {
+    if (playbackTimer) {
+      clearInterval(playbackTimer)
+      playbackTimer = null
+    }
+    isPlaying.value = false
+  }
+  
+  function togglePlayback() {
+    if (isPlaying.value) {
+      stopPlayback()
+    } else {
+      startPlayback()
+    }
+  }
+  
   async function detectWatermarks(strategy: string = 'periodic', interval: number = 30) {
-    if (!sessionId.value) return
+    if (!sessionId.value) {
+      error.value = 'Please upload a video first'
+      return
+    }
     
     isDetecting.value = true
     error.value = ''
+    successMessage.value = ''
+    
+    console.log(`Starting detection: strategy=${strategy}, interval=${interval}`)
     
     try {
       const result = await videoApi.detectWatermarks(sessionId.value, strategy, interval)
+      console.log('Detection result:', result)
       detections.value = result.detections
       
-      // Refresh masks list
+      // Refresh masks
       await refreshMasks()
+      
+      successMessage.value = `Found ${result.total} watermark(s)`
     } catch (e: any) {
-      error.value = e.response?.data?.detail || e.message || 'Detection failed'
-      throw e
+      const msg = e.response?.data?.detail || e.message || 'Detection failed'
+      error.value = msg
+      console.error('Detection error:', e)
     } finally {
       isDetecting.value = false
     }
@@ -106,14 +167,19 @@ export const useVideoStore = defineStore('video', () => {
     maskBase64: string,
     label: string = ''
   ) {
-    if (!sessionId.value) return
+    if (!sessionId.value) {
+      error.value = 'Please upload a video first'
+      return
+    }
     
     try {
       await videoApi.addMask(sessionId.value, startFrame, endFrame, maskBase64, label)
       await refreshMasks()
+      successMessage.value = 'Mask added'
     } catch (e: any) {
-      error.value = e.response?.data?.detail || e.message || 'Failed to add mask'
-      throw e
+      const msg = e.response?.data?.detail || e.message || 'Failed to add mask'
+      error.value = msg
+      console.error('Add mask error:', e)
     }
   }
   
@@ -124,8 +190,9 @@ export const useVideoStore = defineStore('video', () => {
       await videoApi.deleteMask(sessionId.value, regionId)
       await refreshMasks()
     } catch (e: any) {
-      error.value = e.response?.data?.detail || e.message || 'Failed to delete mask'
-      throw e
+      const msg = e.response?.data?.detail || e.message || 'Failed to delete mask'
+      error.value = msg
+      console.error('Delete mask error:', e)
     }
   }
   
@@ -146,20 +213,28 @@ export const useVideoStore = defineStore('video', () => {
     resizeRatio: number = 1.0,
     keepAudio: boolean = true
   ) {
-    if (!sessionId.value) return
+    if (!sessionId.value) {
+      error.value = 'Please upload a video first'
+      return
+    }
+    
+    if (masks.value.length === 0) {
+      error.value = 'No masks defined. Please detect or add masks first.'
+      return
+    }
     
     isProcessing.value = true
     processingProgress.value = 0
     error.value = ''
+    successMessage.value = ''
+    
+    console.log('Starting video processing...')
+    
+    // Subscribe to progress via SSE
+    let eventSource: EventSource | null = null
     
     try {
-      // Simulate progress (real progress would need WebSocket)
-      const progressInterval = setInterval(() => {
-        if (processingProgress.value < 90) {
-          processingProgress.value += 5
-        }
-      }, 1000)
-      
+      // Start processing
       const result = await videoApi.processVideo(
         sessionId.value,
         model,
@@ -168,38 +243,76 @@ export const useVideoStore = defineStore('video', () => {
         keepAudio
       )
       
-      clearInterval(progressInterval)
-      processingProgress.value = 100
+      console.log('Processing started:', result)
       
-      return result
+      // Subscribe to progress updates
+      eventSource = videoApi.subscribeToProgress(sessionId.value, (event) => {
+        console.log('Progress update:', event)
+        
+        if (event.progress >= 0) {
+          processingProgress.value = event.progress
+        }
+        
+        if (event.status === 'completed') {
+          processingProgress.value = 100
+          successMessage.value = 'Processing complete!'
+          if (eventSource) {
+            eventSource.close()
+            eventSource = null
+          }
+        } else if (event.status === 'failed') {
+          error.value = event.message || 'Processing failed'
+          if (eventSource) {
+            eventSource.close()
+            eventSource = null
+          }
+        }
+      })
+      
     } catch (e: any) {
-      error.value = e.response?.data?.detail || e.message || 'Processing failed'
-      throw e
+      const msg = e.response?.data?.detail || e.message || 'Processing failed'
+      error.value = msg
+      console.error('Processing error:', e)
     } finally {
       isProcessing.value = false
+      if (eventSource) {
+        eventSource.close()
+      }
     }
   }
   
   async function downloadResult() {
-    if (!sessionId.value) return
+    if (!sessionId.value) {
+      error.value = 'No session'
+      return
+    }
     
     try {
       await videoApi.downloadResult(sessionId.value)
+      successMessage.value = 'Download started'
     } catch (e: any) {
-      error.value = e.response?.data?.detail || e.message || 'Download failed'
-      throw e
+      const msg = e.response?.data?.detail || e.message || 'Download failed'
+      error.value = msg
+      console.error('Download error:', e)
     }
   }
   
   function reset() {
+    stopPlayback()
     session.value = null
     currentFrame.value = 0
     currentFrameImage.value = ''
     detections.value = []
     masks.value = []
     error.value = ''
+    successMessage.value = ''
     isProcessing.value = false
     processingProgress.value = 0
+  }
+  
+  function clearMessages() {
+    error.value = ''
+    successMessage.value = ''
   }
   
   return {
@@ -216,6 +329,7 @@ export const useVideoStore = defineStore('video', () => {
     isProcessing,
     processingProgress,
     error,
+    successMessage,
     
     // Computed
     sessionId,
@@ -231,6 +345,9 @@ export const useVideoStore = defineStore('video', () => {
     seekTo,
     nextFrame,
     prevFrame,
+    startPlayback,
+    stopPlayback,
+    togglePlayback,
     detectWatermarks,
     addManualMask,
     deleteMask,
@@ -238,5 +355,6 @@ export const useVideoStore = defineStore('video', () => {
     processVideo,
     downloadResult,
     reset,
+    clearMessages,
   }
 })

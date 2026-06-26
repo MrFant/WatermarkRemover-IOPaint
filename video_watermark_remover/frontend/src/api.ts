@@ -29,6 +29,7 @@ export interface MaskRegion {
   source: string
   label: string
   confidence: number
+  mask_data: string
 }
 
 export interface ProcessResult {
@@ -37,6 +38,12 @@ export interface ProcessResult {
   total_frames: number
   processed_frames: number
   processing_time: number
+}
+
+export interface ProgressEvent {
+  progress: number
+  message: string
+  status?: 'completed' | 'failed'
 }
 
 export const videoApi = {
@@ -97,7 +104,7 @@ export const videoApi = {
     fp16: boolean = false,
     resizeRatio: number = 1.0,
     keepAudio: boolean = true
-  ): Promise<ProcessResult> {
+  ): Promise<{ status: string; session_id: string }> {
     const { data } = await api.post(`/video/${sessionId}/process`, {
       model,
       fp16,
@@ -105,6 +112,39 @@ export const videoApi = {
       keep_audio: keepAudio,
     })
     return data
+  },
+
+  async getStatus(sessionId: string): Promise<{
+    is_processing: boolean
+    progress: number
+    message: string
+    has_output: boolean
+  }> {
+    const { data } = await api.get(`/video/${sessionId}/status`)
+    return data
+  },
+
+  subscribeToProgress(
+    sessionId: string,
+    onProgress: (event: ProgressEvent) => void
+  ): EventSource {
+    const eventSource = new EventSource(`/api/video/${sessionId}/progress`)
+    
+    eventSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as ProgressEvent
+        onProgress(data)
+      } catch (e) {
+        console.error('Failed to parse progress event:', e)
+      }
+    }
+    
+    eventSource.onerror = (error) => {
+      console.error('SSE error:', error)
+      eventSource.close()
+    }
+    
+    return eventSource
   },
 
   async downloadResult(sessionId: string): Promise<void> {

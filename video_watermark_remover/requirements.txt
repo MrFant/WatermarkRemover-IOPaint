@@ -8,8 +8,20 @@ rich>=13.0.0
 # YOLO detection
 ultralytics>=8.0.0
 
+# Web API
+fastapi>=0.100.0
+uvicorn>=0.23.0
+python-multipart>=0.0.6
+
 # Video processing
 # propainter  # Install separately: pip install propainter
 
-# Optional: for audio handling
-# ffmpeg-python  # Requires ffmpeg installed on system
+# Audio/Video processing (optional, requires system ffmpeg)
+# Install ffmpeg on your system:
+#   Windows: winget install ffmpeg
+#   macOS: brew install ffmpeg
+#   Linux: sudo apt install ffmpeg
+
+# Development/Testing
+pytest>=7.0.0
+pytest-cov>=4.0.0
